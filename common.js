@@ -11,6 +11,7 @@ export const U = {
   uSun: { value: new THREE.Vector3(0, 0, -1) },
   uFlash: { value: new THREE.Vector3() }, // 花火の照り返し色
   uFlashDir: { value: new THREE.Vector3(0, 0.5, -0.8) },
+  uClip: { value: new THREE.Vector2(0, 0) }, // 鳥居越しに見るときの切り取り(向き:0なら無効, 面のz)
   uPx: { value: 500 }, // 描画先の縦解像度/2(点の大きさ計算用)
 };
 
@@ -42,8 +43,27 @@ vec3 litColor(vec3 col, vec3 n, vec3 w, float e){
   return mix(col*l, col, e);
 }`;
 
+// 鳥居越しに見るとき、鳥居の面より手前にある物を切り取る。
+// 近クリップ面を鳥居の面に合わせて傾けるので、追加の描画や画素ごとの判定は要らない。
+const CLIP = `
+uniform vec2 uClip;
+void main(){
+  main0();
+  if (uClip.x != 0.) {
+    float w = gl_Position.w;
+    vec3 v = vec3((gl_Position.xy + vec2(projectionMatrix[2][0], projectionMatrix[2][1])*w) / vec2(projectionMatrix[0][0], projectionMatrix[1][1]), -w);
+    float z = dot(viewMatrix[2].xyz, v - viewMatrix[3].xyz); // ワールド座標のz
+    gl_Position.z = -w + .5*uClip.x*(uClip.y - z);
+  }
+}`;
+const clipped = (vs) => {
+  const s = vs.replace(/void main\(\)\s*\{/, "void main0(){");
+  if (s == vs) throw new Error("main()が見つかりません");
+  return s + CLIP;
+};
+
 export const shader = (vertexShader, fragmentShader, opt = {}, uniforms = {}) =>
-  new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: { ...U, ...uniforms }, toneMapped: false, ...opt });
+  new THREE.ShaderMaterial({ vertexShader: clipped(vertexShader), fragmentShader, uniforms: { ...U, ...uniforms }, toneMapped: false, ...opt });
 
 // 光の加算。不透明度は変えないので、パススルーの上でも黒い縁が出ない
 export const ADD = {

@@ -35,7 +35,7 @@ export class Sound {
     this.mus = c.createGain(); this.mus.gain.value = 0; this.mus.connect(comp);
     for (const k in this.raw) this.toBuffer(this.raw[k]);
   }
-  // 世界を出入りするときの全体音量。出るときは余韻のあと再生位置ごと止める
+  // 世界を出入りするときの全体音量。現実側では鳥居の奥から小さく聞こえる
   enter() {
     if (!this.ctx) return;
     this.ctx.resume();
@@ -45,7 +45,7 @@ export class Sound {
   leave() {
     if (!this.ctx) return;
     const g = this.master.gain, t = this.ctx.currentTime;
-    g.cancelScheduledValues(t); g.setTargetAtTime(0, t, 0.25);
+    g.cancelScheduledValues(t); g.setTargetAtTime(0.22, t, 0.25);
   }
   suspend() { this.ctx?.suspend(); }
   resume() { this.ctx?.resume(); }

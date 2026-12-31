@@ -3,7 +3,7 @@ import { GLSL_SKY, shader, mesh, mirror, makeRandom, ADD } from "./common.js";
 import { GLYPHS } from "./glyphs.js";
 
 // 立体文字「HAPPY NEW YEAR」「2027」とカウントダウンの数字。全部で1メッシュ。
-export const T_COUNT = 5, T_ZERO = 10, T_HNY = 11.6, T_OUT = 113;
+export const T_COUNT = 3, T_ZERO = 10, T_HNY = 11.6, T_OUT = 113;
 const R = 16.5; // 文字を並べる円弧の半径[m]
 
 const toShapes = (g) => {
@@ -24,7 +24,7 @@ vec3 place(vec3 p, out vec2 rot){
   float s, spin = 0., y = aC.y;
   if (aC.w > 1.5) {
     float a = uT - (${T_ZERO.toFixed(2)} - aC.z);
-    s = (a < 0. || a > 1.) ? 0. : mix(1.7, 1., 1.-exp(-a*9.)) * smoothstep(1., .86, a);
+    s = (a < 0. || a > 1.) ? 0. : mix(1.7, 1., 1.-exp(-a*9.)) * (1. - smoothstep(.86, 1., a));
   } else {
     float a = uT - birth();
     s = elastic(a) * (1. - smoothstep(${T_OUT.toFixed(1)}, ${(T_OUT + 1.6).toFixed(1)}, uT - aC.z*.06));
@@ -123,7 +123,7 @@ void main(){
   c = mix(c, vec3(.78,.06,.05)*(.45 + .75*e), side);
   // 光の走り
   float g = fract((vW.x + vW.y*.6)*.022 - uTime*.16);
-  c += vec3(1.,.95,.8) * smoothstep(.06,0.,abs(g-.5)) * (.55 - .25*side);
+  c += vec3(1.,.95,.8) * (1. - smoothstep(0.,.06,abs(g-.5))) * (.55 - .25*side);
   float fr = 1. - max(dot(n,v),0.);
   c += uFlash * (.22 + .8*fr*fr);
   c *= mix(1., .96, uDawn);
@@ -158,7 +158,7 @@ void main(){
   chase *= chase; chase *= chase;
   float lit = uT < b ? .55 + .45*sin(uTime*3. + aR.x*50.) : .35 + 1.1*chase;
   vec3 col = uT < b ? vec3(1.,.72,.28) : (aC.w > .5 ? mix(vec3(1.,.25,.12), vec3(1.,.95,.7), chase) : mix(vec3(1.,.55,.1), vec3(1.,.92,.6), chase));
-  vC = col * lit * gone * smoothstep(0.,2.5,uT) * (1. - .35*uDawn);
+  vC = col * lit * gone * smoothstep(0.,1.,uT) * (1. - .35*uDawn);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
   float size = uT < b ? .075 : (aC.w > .5 ? .20 : .13)*(.7+.5*chase);
   gl_PointSize = clamp(size * uPx * projectionMatrix[1][1] / gl_Position.w, 2., 32.);

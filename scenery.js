@@ -108,7 +108,7 @@ const makeFuji = () => {
 varying vec3 vN, vP; uniform float uTime;
 void main(){
   vP = position; vN = normal; vec4 w = modelMatrix*vec4(position,1.);
-  ${ref ? "w.x += sin(w.y*.35 + uTime*1.6)*2.2*smoothstep(0.,-40.,w.y);" : ""}
+  ${ref ? "w.x += sin(w.y*.35 + uTime*1.6)*2.2*(1. - smoothstep(-40.,0.,w.y));" : ""}
   gl_Position = projectionMatrix*viewMatrix*w;
 }`, `
 ${GLSL_SKY}
@@ -153,6 +153,7 @@ gl_FragColor=vec4(mix(skyColor(d),c,smoothstep(-2.,30.,vP.y)*.55+.35),1.); }`, {
 // ---- 桟橋・鳥居・門松・鏡餅・だるま(1メッシュ) ----
 const RED = "#d8331f", GOLD = "#f2b632", WOOD = "#9a6a42";
 export const DOCK = { x: 2.3, z0: 2.6, z1: -7.4 };
+export const STAND = { x: 0.52, y: 0.78, z: -0.7 }; // おみくじの台(yは天板の高さ)。鳥居をくぐって右手前の、手が届く所
 
 const addKadomatsu = (b, x, z) => {
   b.add(cyl(0.27, 0.25, 0.5, 14), "#c9a25c", { pos: [x, 0.25, z] });
@@ -208,6 +209,15 @@ const makeStage = () => {
   };
   b.add(curve(15.6, 0.55, 0.8, 0.5), "#e2401f", { pos: [0, 8.35, tz], e: 0.42 });
   b.add(curve(16.6, 0.42, 1.2, 0.6), "#2a2430", { pos: [0, 8.8, tz] });
+
+  // おみくじの台
+  const { x: ox, y: oy, z: oz } = STAND;
+  b.add(box(0.46, 0.03, 0.32), "#b9824f", { pos: [ox, oy - 0.015, oz] });
+  b.add(box(0.3, 0.012, 0.325), RED, { pos: [ox, oy - 0.005, oz] });
+  b.add(box(0.3, 0.16, 0.006), RED, { pos: [ox, oy - 0.08, oz + 0.162] });
+  b.add(box(0.3, 0.012, 0.008), GOLD, { pos: [ox, oy - 0.155, oz + 0.163] });
+  for (const s of [-1, 1]) for (const q of [-1, 1]) b.add(box(0.035, oy - 0.03, 0.035), "#8a5a34", { pos: [ox + s * 0.2, (oy - 0.03) / 2, oz + q * 0.13] });
+  b.add(box(0.4, 0.03, 0.025), "#8a5a34", { pos: [ox, 0.2, oz] });
 
   addKadomatsu(b, -1.65, -3.5);
   addKadomatsu(b, 1.65, -3.5);
@@ -314,7 +324,7 @@ void main(){
   float h = iA.w * up * min(up*.25, 1.);
   float fl = .85 + .15*sin(uTime*5. + iA.z*60.);
   float a = iA.z*6.28 + uTime*.12*(iA.z-.5), c = cos(a), s = sin(a);
-  float k = (1. - smoothstep(100.,112.,uT)*step(.001,iA.w)) * smoothstep(0.,3.,uT + step(iA.w,.001)*3.);
+  float k = (1. - smoothstep(100.,112.,uT)*step(.001,iA.w)) * smoothstep(0.,1.,uT + step(iA.w,.001));
   vec3 p = position * (1.15 + iA.z*.4) * k;
   p = vec3(p.x*c - p.z*s, p.y, p.x*s + p.z*c);
   p += vec3(iA.x + sin(uTime*.07+iA.z*30.)*1.6 + h*.12*sin(iA.z*9.), ${WATER_Y.toFixed(1)} + h + sin(uTime*.9+iA.z*20.)*.03, iA.y + cos(uTime*.06+iA.z*50.)*1.6);

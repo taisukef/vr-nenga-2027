@@ -33,6 +33,20 @@ const whistle = () => normalize(make(1.1, (a) => {
 const taikoAt = (t) => Math.sin(TAU * (64 * t + 3.2 * (1 - Math.exp(-t * 26)))) * Math.exp(-t * 6.5) + noise() * Math.exp(-t * 90) * 0.35;
 const taiko = () => normalize(make(1, (a) => { for (let i = 0; i < a.length; i++) a[i] = taikoAt(i / SR); }), 0.95);
 
+// おみくじの箱の中で棒が当たる「カラッ」
+const rattle = () => normalize(make(0.32, (a) => {
+  for (const [at, f, g] of [[0, 1150, 1], [0.045, 1420, 0.6], [0.08, 980, 0.75], [0.135, 1300, 0.35], [0.19, 1100, 0.2]])
+    for (let i = Math.floor(at * SR); i < a.length; i++) { const t = i / SR - at; a[i] += g * (Math.sin(TAU * f * t) * Math.exp(-t * 95) + Math.sin(TAU * f * 2.63 * t) * 0.5 * Math.exp(-t * 150) + noise() * 0.5 * Math.exp(-t * 420)); }
+}), 0.7);
+
+// 結果の紙が開くときの鈴
+const suzu = () => normalize(make(1.6, (a) => {
+  [0, 0.11, 0.2, 0.27, 0.33].forEach((at, k) => {
+    for (let i = Math.floor(at * SR); i < a.length; i++) { const t = i / SR - at; let v = 0; for (const f of [2637, 3951, 5274, 6710]) v += Math.sin(TAU * f * (1 + k * 0.004) * t); a[i] += v * Math.exp(-t * 5.5) * Math.min(1, t * 900); }
+  });
+  for (let i = 0; i < SR * 0.1; i++) a[a.length - 1 - i] *= i / (SR * 0.1);
+}), 0.5);
+
 // 琴と笛のBGM(オリジナル、ヨナ抜き音階、16小節で継ぎ目なくループ)
 const bgm = () => {
   const beat = 0.58, bars = 16, len = Math.floor(beat * 4 * bars * SR);
@@ -97,7 +111,7 @@ const bgm = () => {
   return [L, R];
 };
 
-for (const [name, f] of Object.entries({ bell: () => [bell()], boom: () => [boom(0.5)], boom2: () => [boom(1.3)], whistle: () => [whistle()], taiko: () => [taiko()], bgm })) {
+for (const [name, f] of Object.entries({ bell: () => [bell()], boom: () => [boom(0.5)], boom2: () => [boom(1.3)], whistle: () => [whistle()], taiko: () => [taiko()], rattle: () => [rattle()], suzu: () => [suzu()], bgm })) {
   const ch = f();
   postMessage({ name, ch, sr: SR }, ch.map((c) => c.buffer));
 }

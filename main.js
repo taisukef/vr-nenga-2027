@@ -4,6 +4,8 @@ import { Fireworks, PEONY, RING, WILLOW, HEART, YEAR } from "./fireworks.js";
 import { makeLetters, T_COUNT, T_ZERO, T_HNY } from "./letters.js";
 import { makeScenery, makeSparkler } from "./scenery.js";
 import { makePortal, START_Z } from "./portal.js";
+import { makeOmikuji } from "./omikuji.js";
+import { FloorFinder } from "./floor.js";
 import { Sound } from "./sound.js";
 
 const LOOP = 120; // 1周の秒数
@@ -12,7 +14,7 @@ const params = new URLSearchParams(location.search);
 const debug = params.has("debug");
 const $ = (id) => document.getElementById(id);
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, powerPreference: "high-performance" });
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // 色はシェーダーで直接決めるので変換しない
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
@@ -38,19 +40,28 @@ const fw = new Fireworks(world, (x, y, z, size) => {
 });
 const scenery = makeScenery(world);
 const letters = makeLetters(world);
+// おみくじの結果に合わせて祝う(0:大吉 1:中吉 2:小吉 3:吉)
+const omikuji = makeOmikuji(world, scene, sound, (luck, h) => {
+  sound.play("suzu", 0.6);
+  h?.src?.gamepad?.hapticActuators?.[0]?.pulse(1, luck ? 120 : 400);
+  if (luck == 0) {
+    sound.play("taiko", 1); sound.play("taiko", 0.9, 1.15, 0.18); sound.play("bell", 0.6, 1.5, 0.3);
+    for (let i = 0; i < 6; i++) launch((i - 2.5) * 0.3, 60, 32 + (i % 2) * 8, i % 2 ? PEONY : WILLOW, i % 2 ? COL.red : COL.gold, COL.gold, 16, 1.1 + i * 0.06);
+  } else for (let i = 0; i < [0, 3, 1, 2][luck]; i++) launch(rand(-0.6, 0.6), 60, rand(30, 40), PEONY, pick(COLS), COL.gold, 13, 1.1 + i * 0.2);
+});
 
 const portal = makePortal();
 scene.add(portal.group);
 
-// 画面全体の幕(暗転と、鳥居をくぐった瞬間の光)
+// 暗転用の全画面幕(暗転中だけ描く)
 const fade = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-  uniforms: { uA: { value: 0 }, uC: { value: new THREE.Color(0, 0, 0) } }, transparent: true, depthTest: false, depthWrite: false,
+  uniforms: { uA: { value: 0 } }, transparent: true, depthTest: false, depthWrite: false,
   vertexShader: "void main(){ gl_Position = vec4(position.xy,0.,1.); }",
-  fragmentShader: "uniform float uA; uniform vec3 uC; void main(){ gl_FragColor = vec4(uC,uA); }",
+  fragmentShader: "uniform float uA; void main(){ gl_FragColor = vec4(0.,0.,0.,uA); }",
 }));
 fade.frustumCulled = false; fade.renderOrder = 99;
 scene.add(fade);
-let black = 1, glow = 0;
+let black = 1;
 
 // 準備中の描画を消して、現実だけを見せる幕
 const erase = new THREE.Mesh(fade.geometry, new THREE.ShaderMaterial({
@@ -83,7 +94,9 @@ const launchRandom = () => {
 
 const cues = [];
 const cue = (t, f) => cues.push({ t, f });
-cue(0.6, () => sound.play("bell", 0.9));
+const T_START = 2; // 開始時刻。カウントダウンまで5秒
+const T_HOLD = T_START + 1; // ARで最初にくぐるまで待つ時刻
+cue(T_HOLD + 0.2, () => sound.play("bell", 0.9));
 for (let d = T_COUNT; d >= 1; d--) cue(T_ZERO - d, () => { sound.play("taiko", 1, 1); sound.play("bell", 0.3, 2); });
 for (let i = 0; i < 6; i++) cue(T_ZERO - 1.5 + i * 0.06, () => { // 0時ちょうどに開くよう先に打ち上げ
   const a = (i - 2.5) * 0.33;
@@ -109,10 +122,11 @@ let playing = false; // 音あり本編(falseは待ち受け画面)
 let T = 13, cueAt = 0, now = 0, sunEl = 0;
 const smooth = THREE.MathUtils.smoothstep;
 const seek = (t) => { T = t; cueAt = 0; while (cueAt < cues.length && cues[cueAt].t < t) cueAt++; };
-const restart = () => { fw.clear(); seek(0); black = 1; sound.music(false, 0.3); };
+const restart = () => { fw.clear(); seek(T_START); black = 1; sound.music(false, 0.3); };
 
 const step = (dt) => {
-  now += dt; T += dt;
+  now += dt;
+  if (!ar || entered || T < T_HOLD) T += dt; // 最初にくぐるまで、カウントダウンは始めない
   while (cueAt < cues.length && cues[cueAt].t <= T) cues[cueAt++].f();
   if (T >= LOOP) seek(playing ? T - LOOP : 11);
   const dawn = smooth(T, 52, 80) * (1 - smooth(T, 110, 119));
@@ -129,29 +143,28 @@ const step = (dt) => {
 };
 const updateFade = (dt) => {
   black = Math.max(0, black - dt / 1.6);
-  glow = Math.max(0, glow - dt / 0.8);
-  const u = fade.material.uniforms;
-  fade.visible = black > 0 || glow > 0;
-  if (black > 0) { u.uC.value.setRGB(0, 0, 0); u.uA.value = black; }
-  else { u.uC.value.setRGB(1, 0.9, 0.7); u.uA.value = glow * glow * 0.85; }
+  fade.visible = black > 0;
+  fade.material.uniforms.uA.value = black;
 };
 
 // ---- 現実と異世界の行き来 ----
 let ar = false; // ARで鳥居を使っているか
 let inside = true; // 異世界側にいるか
 let warm = 0; // AR開始直後、見えない状態で全部描いて準備する残りフレーム数
-let quiet = 0; // 現実に戻った後、音を止めるまでの秒数
+let entered = false; // 一度でもくぐったか
+const worldMats = new Set();
+world.traverse((o) => { if (o.material) worldMats.add(o.material); });
 const setInside = (v) => {
   inside = v;
-  world.visible = v;
+  // 現実側では、鳥居の開口部(ステンシル=1)にだけ異世界を描く
+  for (const m of worldMats) { m.stencilWrite = !v; m.stencilFunc = THREE.EqualStencilFunc; m.stencilRef = 1; }
   portal.setInside(v);
-  for (const h of hands) { h.hold = false; h.show(); }
+  for (const h of hands) { h.hold = h.pinch = h.press = false; h.show(); }
+  omikuji.reset(); // 箱は湖の物なので、持ったままくぐっても台に戻る
 };
 const pass = () => {
   setInside(!inside);
-  glow = 1;
-  if (inside) { quiet = 0; sound.enter(); sound.play("bell", 0.35, 2.5); }
-  else { quiet = 1.5; sound.leave(); }
+  if (inside) { entered = true; sound.enter(); sound.play("bell", 0.35, 2.5); } else sound.leave();
   for (const h of hands) h.src?.gamepad?.hapticActuators?.[0]?.pulse(0.8, 150);
 };
 
@@ -166,7 +179,7 @@ const shootFrom = (o, d, special) => {
   sound.playAt("whistle", x * 0.2, y * 0.2, z * 0.2, 0.3, 1.4);
 };
 const hands = [0, 1].map((i) => {
-  const c = renderer.xr.getController(i), h = { c, src: null, hold: false, wait: 0 };
+  const c = renderer.xr.getController(i), h = { c, grip: renderer.xr.getControllerGrip(i), src: null, press: false, view: null, close: false, let: false, apart: 0, hold: false, pinch: false, grab: null, from: 0, moving: false, wait: 0, stick: 0 };
   const s = makeSparkler();
   s.visible = false;
   c.add(s); scene.add(c);
@@ -177,14 +190,65 @@ const hands = [0, 1].map((i) => {
     h.src?.gamepad?.hapticActuators?.[0]?.pulse(special ? 0.9 : 0.6, special ? 120 : 60);
   };
   h.shoot = shoot;
-  h.show = () => { s.visible = inside && h.src?.targetRayMode == "tracked-pointer"; };
+  h.show = () => { s.visible = inside && h.src?.targetRayMode == "tracked-pointer" && omikuji.holding != h; };
   c.addEventListener("connected", (e) => { h.src = e.data; h.show(); });
-  c.addEventListener("disconnected", () => { h.src = null; h.hold = false; h.show(); });
-  c.addEventListener("selectstart", () => { h.hold = inside; h.wait = 0.32; shoot(false); });
-  c.addEventListener("selectend", () => { h.hold = false; });
-  c.addEventListener("squeezestart", () => shoot(true));
+  c.addEventListener("disconnected", () => { h.src = null; h.hold = h.pinch = h.press = false; h.show(); });
+  c.addEventListener("selectstart", () => {
+    h.press = "select";
+    if (inside && warm == 0 && (omikuji.holding == h || omikuji.press(h))) return; // 箱を持つときは花火を打たない
+    h.hold = inside; h.wait = 0.32; h.pinch = !inside; h.grab = null; shoot(false);
+  });
+  c.addEventListener("selectend", () => { h.hold = h.pinch = false; if (h.press == "select") h.press = false; });
+  c.addEventListener("squeezestart", () => {
+    if (inside && warm == 0 && omikuji.holding == h) return;
+    h.press = "squeeze";
+    if (!(inside && warm == 0 && omikuji.press(h))) shoot(true);
+  });
+  c.addEventListener("squeezeend", () => { if (h.press == "squeeze") h.press = false; });
   return h;
 });
+// ---- 床の高さ合わせ(現実側にいるときだけ) ----
+const floor = new FloorFinder();
+let floorY = 0; // Questの床設定からの補正量
+const shiftFloor = (dy) => {
+  floorY += dy;
+  portal.resetSide();
+  renderer.xr.setReferenceSpace(renderer.xr.getReferenceSpace().getOffsetReferenceSpace(new XRRigidTransform({ x: 0, y: dy, z: 0 })));
+};
+const adjusting = () => ar && !inside && warm == 0 && !recenter;
+// つまんだまま(トリガーを引いたまま)手を上下させると、鳥居も同じだけ上下する
+let headTop = 0; // 立ったときの頭の高さ(Questの床設定を基準にした値)
+const dragFloor = (h) => {
+  const o = h.grip.visible ? h.grip : h.c;
+  const y = o.matrix.elements[13] + floorY; // 床を動かしても変わらない高さ
+  if (h.grab == null) { h.grab = y; h.from = floorY; h.moving = false; return; }
+  const d = y - h.grab;
+  if (!h.moving) {
+    if (Math.abs(d) < 0.03) return; // つまんだだけでは動かさない
+    h.moving = true; h.grab += Math.sign(d) * 0.03;
+    floor.stop();
+    return;
+  }
+  const dy = h.from + d - floorY;
+  if (Math.abs(dy) > 0.002) shiftFloor(dy);
+};
+const fitFloor = (dt, xrFrame) => {
+  if (!adjusting()) return;
+  headTop = Math.max(headTop, head.y + floorY);
+  const y = floor.update(xrFrame, renderer.xr.getReferenceSpace(), headTop - floorY);
+  if (y != null) { shiftFloor(y); return; }
+  for (const h of hands) if (h.pinch) { dragFloor(h); return; }
+  // スティック上下で1cmずつ
+  for (const h of hands) {
+    const v = h.src?.gamepad?.axes[3] ?? 0;
+    if (Math.abs(v) < 0.6) { h.stick = 0; continue; }
+    if ((h.stick -= dt) > 0) continue;
+    h.stick = 0.06;
+    floor.stop();
+    shiftFloor(v < 0 ? 0.01 : -0.01);
+    return;
+  }
+};
 // 押しっぱなしで連射
 const autoFire = (dt) => {
   for (const h of hands) if (h.hold && (h.wait -= dt) <= 0) { h.wait = 0.32; h.shoot(false); }
@@ -223,9 +287,16 @@ const updateHead = () => {
 };
 
 // ---- 描画ループ(この中ではメモリを確保しない) ----
+let drawn = 0; // XRで描き終えたフレーム数
 let last = 0, recenter = false, first = false;
 const fwd = new THREE.Vector3(), up = new THREE.Vector3();
 const frame = (ms, xrFrame) => {
+  try { draw(ms, xrFrame); } catch (e) {
+    console.error(e);
+    if (renderer.xr.isPresenting) abort(renderer.xr.getSession(), "エラーで終了しました: " + e.message);
+  }
+};
+const draw = (ms, xrFrame) => {
   const dtMs = last ? ms - last : 0;
   last = ms;
   const xr = renderer.xr.isPresenting;
@@ -241,15 +312,21 @@ const frame = (ms, xrFrame) => {
   }
   const c0 = debug ? performance.now() : 0;
   const dt = Math.min(dtMs / 1000, 0.1);
-  if (inside && warm == 0) step(dt); // 現実側にいる間、異世界の時間は止まる
+  if (warm == 0) step(dt);
   updateFade(dt);
-  if (quiet > 0 && (quiet -= dt) <= 0) sound.suspend();
+  if (xr && xrFrame) fitFloor(dt, xrFrame);
+  if (warm == 0 && (playing || !xr)) {
+    if (xr) { camera.getWorldDirection(fwd); omikuji.update(dt, now, head, fwd, hands, xrFrame, renderer.xr.getReferenceSpace(), inside); }
+    else omikuji.update(dt, now, camera.position, camera.getWorldDirection(fwd), hands, null, null, true);
+  }
   prepare(xr);
+  portal.update(head, ar && warm == 0, inside);
   renderer.info.reset();
   renderer.render(scene, camera);
-  if (ar && xr && warm == 0) {
+  if (xr && ++drawn == 30) requestRate();
+  if (xr && warm == 0) {
     updateHead();
-    if (portal.crossed(head)) pass();
+    if (ar && portal.crossed(head)) pass();
   }
   if (debug) {
     const r = renderer.info.render;
@@ -269,7 +346,8 @@ const frame = (ms, xrFrame) => {
 const prepare = (xr) => {
   erase.visible = ar && warm > 0;
   if (!erase.visible) { portal.group.visible = ar; return; }
-  world.visible = portal.group.visible = true;
+  portal.group.visible = true;
+  omikuji.warm();
   fw.main.visible = letters.main.visible = letters.ref.visible = letters.bulbs.visible = scenery.stars.visible = scenery.petals.visible = true;
   if (!xr || recenter) return; // 立ち位置が決まるまで待つ
   if (--warm == 0) { setInside(false); portal.resetSide(); }
@@ -284,38 +362,51 @@ const alignToViewer = (f) => {
   const { position: p, orientation: o } = pose.transform;
   const a = Math.atan2(2 * (o.w * o.y + o.x * o.z), 1 - 2 * (o.y * o.y + o.x * o.x)) / 2;
   const back = ar && (warm > 0 || !inside) ? START_Z : 0;
+  const start = first && ar;
   if (first) { first = false; restart(); if (ar) black = 0; }
   renderer.xr.setReferenceSpace(space.getOffsetReferenceSpace(new XRRigidTransform({ x: p.x - Math.sin(a * 2) * back, y: 0, z: p.z - Math.cos(a * 2) * back }, { x: 0, y: Math.sin(a), z: 0, w: Math.cos(a) })));
+  if (start) floor.start(renderer.xr.getSession(), renderer.xr.getReferenceSpace());
 };
 
 // ---- 入口 ----
 const msg = (s) => { $("msg").textContent = s; };
 const begin = () => { sound.start(); playing = true; restart(); document.body.classList.add("play"); };
-const finish = () => { playing = false; ar = false; warm = quiet = 0; setInside(true); sound.enter(); sound.music(false, 0.3); fw.clear(); seek(13); document.body.classList.remove("play"); };
+const finish = () => { playing = false; ar = false; warm = 0; floor.stop(); setInside(true); sound.enter(); sound.music(false, 0.3); fw.clear(); seek(13); document.body.classList.remove("play"); };
 
+// 72Hzを頼む。Questでは描画開始前に呼ぶと完了通知が返らず固まるので、描画が始まってから呼び、結果も待たない
+const requestRate = () => {
+  const s = renderer.xr.getSession();
+  if (!s?.supportedFrameRates?.includes(FPS) || s.frameRate == FPS) return;
+  try { s.updateTargetFrameRate(FPS)?.catch(() => {}); } catch (e) { console.warn(e); }
+};
+const abort = (s, text) => { msg(text); s?.end().catch(() => {}); };
 let mode = "immersive-ar"; // ARが使えない機器ではVRで直接始める
 const enterXR = async () => {
   $("vr").disabled = true;
   sound.start();
   try {
-    const s = await navigator.xr.requestSession(mode, { requiredFeatures: ["local-floor"], optionalFeatures: ["hand-tracking", "layers"] });
+    const s = await navigator.xr.requestSession(mode, { requiredFeatures: ["local-floor"], optionalFeatures: ["hand-tracking", "layers", "hit-test"] });
+    let alive = true;
     s.addEventListener("end", () => {
+      alive = false;
       $("vr").disabled = false;
       finish();
       last = 0;
       resize();
-      if (debug) $("stats").textContent = JSON.stringify({ ...stat, quality }, null, 1);
+      if (debug) $("stats").textContent = JSON.stringify({ ...stat, quality, floorY, headTop, hits: floor.hits, hitY: floor.last }, null, 1);
     });
     s.addEventListener("visibilitychange", () => {
-      if (s.visibilityState == "hidden") sound.suspend(); else if (inside) sound.resume();
+      if (s.visibilityState == "hidden") sound.suspend(); else sound.resume();
     });
-    if (s.supportedFrameRates?.includes(FPS)) await s.updateTargetFrameRate(FPS).catch(() => {});
     Object.assign(stat, { frames: 0, miss: 0, winN: 0, winMiss: 0, worst: 0, calls: 0, tris: 0, points: 0, cpu: 0, start: performance.now() });
     setQuality(0);
     begin();
-    ar = mode == "immersive-ar"; warm = ar ? 8 : 0;
-    recenter = first = true;
+    ar = mode == "immersive-ar"; warm = ar ? 8 : 0; entered = false;
+    recenter = first = true; floorY = headTop = 0;
     last = 0;
+    drawn = 0;
+    // 描画が始まらないときは、真っ暗のまま放置せず元の画面に戻す
+    setTimeout(() => { if (alive && drawn == 0) abort(s, "映像を表示できませんでした。ページを再読み込みしてお試しください。"); }, 8000);
     await renderer.xr.setSession(s);
     // Metaボタン長押しで正面を直したら、鳥居も置き直す
     renderer.xr.getReferenceSpace().addEventListener("reset", () => { recenter = true; });
@@ -368,7 +459,7 @@ cv.addEventListener("pointermove", (e) => {
 cv.addEventListener("pointerup", (e) => {
   if (drag && drag.m < 6 && playing) {
     v1.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2, 0.5).unproject(camera).sub(camera.position).normalize();
-    shootFrom(v0.set(camera.position.x, camera.position.y - 0.4, camera.position.z), v1, e.shiftKey);
+    if (!omikuji.tap(camera.position, v1)) shootFrom(v0.set(camera.position.x, camera.position.y - 0.4, camera.position.z), v1, e.shiftKey);
   }
   drag = null;
 });
@@ -400,5 +491,5 @@ if (params.has("t")) { // 確認用:指定した時刻で止める
   seek(13);
   renderer.setAnimationLoop(frame);
 }
-if (debug) window.app = { stat, get T() { return T; }, seek, get quality() { return quality; }, get inside() { return inside; }, get warm() { return warm; }, head, hands, renderer };
+if (debug) window.app = { stat, get T() { return T; }, seek, get quality() { return quality; }, get inside() { return inside; }, set inside(v) { setInside(v); }, get warm() { return warm; }, get floorY() { return floorY; }, get headTop() { return headTop; }, head, hands, omikuji, camera, renderer };
 document.body.classList.add("ready");
