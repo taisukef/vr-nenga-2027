@@ -24,6 +24,8 @@ button { font: inherit; font-weight: 700; font-size: 17px; padding: 14px 30px; b
 button:hover:enabled { filter: brightness(1.2); }
 button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 button:disabled { opacity: .45; cursor: default; }
+a { display: inline-block; padding: 8px; color: #ffd27a; }
+a:focus-visible { outline: 3px solid #fff; }
 #back { display: none; position: fixed; top: max(16px, env(safe-area-inset-top)); left: 16px; font-size: 14px; padding: 8px 16px; }
 .play #back { display: block; }
 #stats { position: fixed; top: 8px; right: 8px; margin: 0; font-size: 12px; }
@@ -40,6 +42,7 @@ button:disabled { opacity: .45; cursor: default; }
     <button id="screen" type="button">この画面で見る</button>
   </nav>
   <p id="msg" role="status"></p>
+  <p><a href="https://github.com/taisukef/vr-nenga-2027">ソースコード（GitHub）</a></p>
 </main>
 <button id="back" type="button">もどる</button>
 <pre id="stats"></pre>
